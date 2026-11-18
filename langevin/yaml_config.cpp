@@ -83,6 +83,16 @@ void yaml_config::init_world(YAML::Node config, gsl_rng *rng, MDWorld* &world) {
   if (lineup["mass"]){
     world->m_mass = lineup["mass"].as<double>();
   }
+  // directors (used only by force fields that depend on them)
+  world->m_gamma_rot = lineup["gamma_rot"] ? lineup["gamma_rot"].as<double>() : world->m_gamma;
+  if (lineup["inertia"]){
+    world->m_inertia = lineup["inertia"].as<double>();
+  }
+  if (!(world->m_inertia > 0. && world->m_gamma_rot >= 0.))
+    throw invalid_argument("MDWorld: inertia must be positive and gamma_rot non-negative.");
+  if (lineup["directors"]){
+    world->m_directors_file = lineup["directors"].as<string>();
+  }
 
   // positions initialization
   YAML::Node init_pos = lineup["init_pos"];
@@ -499,6 +509,28 @@ void yaml_config::init_forcefields(YAML::Node config, MDWorld* &world) {
           width_nn, width_ww, width_nw,
           rho_n, rho_w,
           nneighbor, chain_ends_list);
+      world->m_ffields.push_back(ffield);
+    }
+
+    // DirectorPair48
+    else if (key == "DirectorPair48") {
+      double eps, sigma, width, rskin, alpha;
+      size_t npair_max;
+      NeighborList *nneighbor(0);
+      cout << "Adding force field of type: " << key << endl;
+      cout << "Parameters:" << endl;
+      cout << FNode << endl;
+      if (world->m_dim != 3)
+        throw invalid_argument(key + " requires MDWorld.dim = 3.");
+      eps = FNode["eps"].as<double>();
+      sigma = FNode["sigma"].as<double>();
+      width = FNode["width"].as<double>();
+      alpha = FNode["alpha"].as<double>();
+      rskin = FNode["rskin"].as<double>();
+      npair_max = FNode["npair_max"].as<size_t>();
+      nneighbor = new NeighborList(npair_max, rskin, world->m_npart);
+      world->m_neighbors.push_back(nneighbor);
+      ffield = new DirectorPair48(eps, sigma, width, alpha, nneighbor);
       world->m_ffields.push_back(ffield);
     }
     else {

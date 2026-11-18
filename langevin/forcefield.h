@@ -38,6 +38,14 @@ class ForceField {
   public:
     virtual ~ForceField();
     virtual void energy_force(gsl_matrix *x, double *u, gsl_matrix *forces) = 0;
+
+    // Force fields that depend on the directors n override both methods below and
+    // add g = -dU/dn (gradient in R^3, the stepper projects it on the sphere).
+    virtual bool uses_directors() const { return false; }
+    virtual void energy_force_directors(gsl_matrix *x, const gsl_matrix * /*n*/, double *u,
+                                        gsl_matrix *forces, gsl_matrix * /*g*/) {
+      energy_force(x, u, forces);
+    }
 };
 
 class ConfinementBox : public ForceField {
@@ -369,5 +377,36 @@ class PolarPair48_2site : public PolarChains {
     double pair_energy_force(const gsl_vector *xi, const gsl_vector *xj,
                              const gsl_vector *ni, const gsl_vector *nj,
                              gsl_vector *fj, gsl_vector *gi, gsl_vector *gj);
+};
+
+class DirectorPair48 : public ForceField {
+  /*
+   * One-particle-thick membrane model of H. Li and G. Lykotrafitis, Biophys. J. 102, 75 (2012),
+   * Eqs. 1-3 and 6. Each bead carries a unit director n, independent of the positions:
+   *   U = eps x^4 (x^4 - 2A) for r < rc,  x = (rc - r)/(rc - r0),  r0 = 2^(1/6) sigma,
+   *   A = 1 + alpha (a - 1),  a = (n_i x e).(n_j x e) = n_i.n_j - (n_i.e)(n_j.e),
+   * with e the unit vector between the beads. The well width w = (rc - r0)/sigma > 0
+   * sets the cutoff rc = r0 + w sigma. 3D only.
+   */
+
+  public:
+    /* attributes */
+    NeighborList *m_neighbors;
+    double m_eps;
+    double m_sigma;
+    double m_width;
+    double m_r0;
+    double m_rc;
+    double m_alpha;
+
+    /* constructor and destructor */
+    DirectorPair48(double eps, double sigma, double width, double alpha, NeighborList* neighbors);
+    ~DirectorPair48();
+
+    /* methods */
+    bool uses_directors() const { return true; }
+    void energy_force(gsl_matrix *x, double *u, gsl_matrix *forces);
+    void energy_force_directors(gsl_matrix *x, const gsl_matrix *n, double *u,
+                                gsl_matrix *forces, gsl_matrix *g);
 };
 #endif

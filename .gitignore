@@ -12,3 +12,5 @@ __pycache__/
 *~
 !tests/golden/thermo.dat
 !tests/golden/positions_final.dat
+examples/*/run/
+.fuse_hidden*

@@ -2,7 +2,7 @@
 
 Research code for coarse-grained simulations of bead-spring polymers:
 
-- `langevin/`: Langevin dynamics (velocity-Verlet) of chains with bonded potentials (Gaussian, harmonic, FENE, Kratky-Porod), pair potentials (soft core, Lennard-Jones, polar pair potentials in 2D), confinement and position constraints.
+- `langevin/`: Langevin dynamics (velocity-Verlet) of chains with bonded potentials (Gaussian, harmonic, FENE, Kratky-Porod), pair potentials (soft core, Lennard-Jones, polar pair potentials in 2D, a membrane pair potential with directors in 3D), confinement and position constraints.
 - `montecarlo/`: Metropolis Monte-Carlo of a semiflexible chain with crankshaft and pivot moves.
 - `analysis/`, `pymol/`: Python scripts to analyze and visualize trajectories.
 
@@ -35,6 +35,7 @@ Analysis, for example a contact map: `pixi run python analysis/analyze_trajector
 
 ## Notes
 
+- `DirectorPair48` (3D only) gives each bead an independent unit director with its own Langevin dynamics: the solvent-free membrane model of Li and Lykotrafitis (2012). See `examples/membrane/`.
 - Polar pair potentials (`PolarPairLJ`, `PolarPair48`, `PolarPair48_2site`) are 2D only. The polarity of a bead is the in-plane normal to its chain, $n = \hat z \times \hat t$.
 - Ranges: `rc` is the cutoff in units of $\sigma$ for `PairLJ` and `PolarPairLJ`. The `*48` potentials take instead the well width $w = (r_c - 2^{1/6}\sigma)/\sigma$ (`width`), with the minimum at $2^{1/6}\sigma$: for example, $r_c = 2\sigma$ is $w \approx 0.878$.
 - The thermal noise is uniform with the variance scaled to the value required by the fluctuation-dissipation relation.

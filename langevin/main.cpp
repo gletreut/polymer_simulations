@@ -61,7 +61,7 @@ static void clear_directory(const fs::path &dir) {
 int main(int argc, char *argv[]) try {
 	string pathtooutput, pathtoinitconf, pathname, trajname;
 	stringstream convert;
-  fs::path traj_dat, traj_xyz, traj_neighbor, traj_polarity, state_path;
+  fs::path traj_dat, traj_xyz, traj_neighbor, traj_polarity, traj_director, state_path;
 	ofstream fthermo;
   YAML::Node config;
   gsl_rng *rng(0);
@@ -108,6 +108,9 @@ int main(int argc, char *argv[]) try {
 
   /* load force fields */
   yc::init_forcefields(config, world);
+
+  /* directors: active if a force field uses them */
+  world->init_directors(rng);
 
   /* load constraints */
   yc::init_constraints(config, world);
@@ -178,6 +181,19 @@ int main(int argc, char *argv[]) try {
   }
   // remove all existing configurations
   clear_directory(traj_polarity);
+
+  // directory for directors
+  traj_director = traj_dir;
+  traj_director /= fs::path("director");
+  if (fs::is_directory(traj_director))
+    clear_directory(traj_director);   // no stale frames from an earlier run
+  if (world->m_directors) {
+    cout << traj_director.string() << endl;
+    if (fs::create_directory(traj_director))
+    {
+      cout << "Directory created: " << traj_director.string() << endl;
+    }
+  }
 
   // trajname
   trajname = "state";
@@ -255,6 +271,13 @@ int main(int argc, char *argv[]) try {
       state_path /=  convert.str();
       state_path += ".dat";
       world->dump_polarity_vectors(state_path.string());
+      // director dump
+      if (world->m_directors) {
+        state_path = traj_director;
+        state_path /=  convert.str();
+        state_path += ".dat";
+        world->dump_directors(state_path.string());
+      }
     }
 
     if (iparams.neighbor && nlist_updated) {
@@ -313,6 +336,13 @@ int main(int argc, char *argv[]) try {
   state_path /=  convert.str();
   state_path += ".dat";
   world->dump_polarity_vectors(state_path.string());
+  if (world->m_directors) {
+    state_path = traj_director;
+    state_path /=  convert.str();
+    state_path += ".dat";
+    world->dump_directors(state_path.string());
+    world->dump_directors("directors_final.dat");
+  }
 
   // thermo
   ofstream fthermo_final("thermo_final.dat");

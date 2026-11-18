@@ -47,12 +47,18 @@ class MDStepper_VVerlet: public MDStepper {
     double m_gam_m;
     double m_gam_i;
     double m_pref_force;
+    // directors
+    double m_gamr_m;            // 1 - gamma_rot dt/2
+    double m_gamr_i;            // 1/(1 + gamma_rot dt/2)
+    double m_pref_dir;          // dt/(2I)
 
     /* constructor / destructor */
     MDStepper_VVerlet(MDWorld *world, double dt=0.001, double gam=0.0);
     ~MDStepper_VVerlet();
 
     /* methods */
+    void project_director_velocities();
+    void move_directors();
     void step();
     virtual void print_infos(std::ostream &mystream);
 };
@@ -62,6 +68,7 @@ class LangStepper_VVerlet: public MDStepper_VVerlet {
     /* attributes */
     double m_fbd_norm;
     double m_s12;
+    double m_rbd_norm;          // director noise amplitude per half step
     gsl_rng *m_rng;
 
     /* constructor / destructor */
@@ -70,6 +77,7 @@ class LangStepper_VVerlet: public MDStepper_VVerlet {
 
     /* methods */
     void add_brownian_forces();
+    void add_brownian_director_forces();
     void step();
     void print_infos(std::ostream &mystream);
 };

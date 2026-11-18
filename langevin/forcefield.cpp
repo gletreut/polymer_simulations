@@ -1160,3 +1160,82 @@ double PolarPair48_2site::pair_energy_force(const gsl_vector *xi, const gsl_vect
 
   return energy;
 }
+
+//****************************************************************************
+// DirectorPair48
+//****************************************************************************
+DirectorPair48::DirectorPair48(double eps, double sigma, double width, double alpha, NeighborList* neighbors) :
+  m_neighbors(neighbors),
+  m_eps(eps),
+  m_sigma(sigma),
+  m_width(width),
+  m_alpha(alpha)
+{
+  if (!(m_sigma > 0.0 && m_width > 0.0))
+    throw std::invalid_argument("DirectorPair48: sigma and width must be positive.");
+  m_r0 = pow(2., 1./6)*m_sigma;
+  m_rc = m_r0 + m_width*m_sigma;
+  m_neighbors->set_range(m_rc);
+}
+
+DirectorPair48::~DirectorPair48()
+{
+}
+
+void DirectorPair48::energy_force(gsl_matrix * /*x*/, double * /*u*/, gsl_matrix * /*forces*/){
+  throw logic_error("DirectorPair48: the energy depends on the directors (use energy_force_directors).");
+}
+
+void DirectorPair48::energy_force_directors(gsl_matrix *x, const gsl_matrix *n, double *u,
+                                            gsl_matrix *forces, gsl_matrix *g){
+  /*
+   * With d = x_j - x_i, r = |d|, e = d/r, p_i = n_i.e, p_j = n_j.e:
+   *   dU/dr = -8 eps x^3 (x^4 - A)/(rc - r0),  dU/da = -2 alpha eps x^4,
+   *   da/dx_j = -(p_j n_i + p_i n_j - 2 p_i p_j e)/r = -da/dx_i,
+   *   da/dn_i = n_j - p_j e,  da/dn_j = n_i - p_i e.
+   * F_j = -dU/dr e - dU/da da/dx_j = -F_i,  g_i = -dU/da da/dn_i,  g_j = -dU/da da/dn_j.
+   */
+  for (size_t p=0; p<m_neighbors->m_npair; ++p)
+  {
+    size_t i = gsl_matrix_uint_get(m_neighbors->m_pairs, p, 0);
+    size_t j = gsl_matrix_uint_get(m_neighbors->m_pairs, p, 1);
+
+    double d[3], ni[3], nj[3], r = 0.0;
+    for (size_t k=0; k<3; ++k){
+      d[k] = gsl_matrix_get(x, j, k) - gsl_matrix_get(x, i, k);
+      ni[k] = gsl_matrix_get(n, i, k);
+      nj[k] = gsl_matrix_get(n, j, k);
+      r += d[k]*d[k];
+    }
+    r = sqrt(r);
+    if (r >= m_rc)
+      continue;
+    if (r == 0.0)
+      throw runtime_error("DirectorPair48: two particles at the same position.");
+
+    double e[3], pi = 0.0, pj = 0.0, nij = 0.0;
+    for (size_t k=0; k<3; ++k){
+      e[k] = d[k]/r;
+      pi += ni[k]*e[k];
+      pj += nj[k]*e[k];
+      nij += ni[k]*nj[k];
+    }
+    double a = nij - pi*pj;
+    double A = 1.0 + m_alpha*(a - 1.0);
+    double xs = (m_rc - r)/(m_rc - m_r0);
+    double x3 = xs*xs*xs;
+    double x4 = x3*xs;
+    double U_r = -8.0*m_eps*x3*(x4 - A)/(m_rc - m_r0);
+    double U_a = -2.0*m_alpha*m_eps*x4;
+
+    *u += m_eps*x4*(x4 - 2.0*A);
+    for (size_t k=0; k<3; ++k){
+      double da_dxj = -(pj*ni[k] + pi*nj[k] - 2.0*pi*pj*e[k])/r;
+      double fj = -U_r*e[k] - U_a*da_dxj;
+      gsl_matrix_set(forces, j, k, gsl_matrix_get(forces, j, k) + fj);
+      gsl_matrix_set(forces, i, k, gsl_matrix_get(forces, i, k) - fj);
+      gsl_matrix_set(g, i, k, gsl_matrix_get(g, i, k) - U_a*(nj[k] - pj*e[k]));
+      gsl_matrix_set(g, j, k, gsl_matrix_get(g, j, k) - U_a*(ni[k] - pi*e[k]));
+    }
+  }
+}

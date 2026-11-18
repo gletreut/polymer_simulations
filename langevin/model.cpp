@@ -44,6 +44,9 @@ void MDWorld::init() {
   gsl_matrix_set_all(m_v, 0.0);
   m_forces = gsl_matrix_calloc(m_npart, 3);
   gsl_matrix_set_all(m_forces, 0.0);
+  m_n = gsl_matrix_calloc(m_npart, 3);
+  m_u = gsl_matrix_calloc(m_npart, 3);
+  m_g = gsl_matrix_calloc(m_npart, 3);
 
   // vectors
   m_ffields.clear();
@@ -69,6 +72,9 @@ void MDWorld::clear() {
   if (m_forces != nullptr){
     gsl_matrix_free(m_forces);
   }
+  for (gsl_matrix *mat : {m_n, m_u, m_g})
+    if (mat != nullptr)
+      gsl_matrix_free(mat);
 
   /* delete forcefields */
   for (vector<ForceField*>::iterator it=m_ffields.begin(); it!=m_ffields.end(); ++it){
@@ -212,6 +218,52 @@ void MDWorld::init_velocities(gsl_rng *rng){
   gsl_vector_free(vm);
 }
 
+void MDWorld::init_directors(gsl_rng *rng){
+  /*
+   * Activate the directors if a force field uses them. Draw n uniformly on the
+   * sphere and u from the Maxwell distribution in the tangent plane,
+   * <I |u|^2> = 2 T.
+   */
+  m_directors = false;
+  for (vector<ForceField*>::iterator it=m_ffields.begin(); it!=m_ffields.end(); ++it)
+    m_directors |= (*it)->uses_directors();
+  if (!m_directors)
+    return;
+  if (m_dim != 3)
+    throw invalid_argument("Directors require MDWorld.dim = 3.");
+  if (!(m_inertia > 0.))
+    throw invalid_argument("MDWorld.inertia must be positive.");
+  if (!(m_gamma_rot >= 0.))
+    throw invalid_argument("MDWorld.gamma_rot must be non-negative.");
+  if (!m_directors_file.empty()){
+    load_directors(m_directors_file);
+    return;
+  }
+
+  double su = sqrt(m_temp/m_inertia);
+  for (size_t i=0; i<m_npart; ++i){
+    double n[3], u[3], nn = 0., un = 0.;
+    do {
+      nn = 0.;
+      for (size_t a=0; a<3; ++a){
+        n[a] = gsl_ran_gaussian(rng, 1.);
+        nn += n[a]*n[a];
+      }
+    } while (nn < 1.0e-12);
+    nn = sqrt(nn);
+    for (size_t a=0; a<3; ++a){
+      n[a] /= nn;
+      u[a] = gsl_ran_gaussian(rng, su);
+      un += u[a]*n[a];
+    }
+    for (size_t a=0; a<3; ++a){
+      gsl_matrix_set(m_n, i, a, n[a]);
+      gsl_matrix_set(m_u, i, a, u[a] - un*n[a]);
+    }
+  }
+  return;
+}
+
 void MDWorld::set_constraints() {
   /*
    * Set constraints.
@@ -233,10 +285,13 @@ void MDWorld::update_energy_forces(){
 
   m_energy_pot = 0;
   gsl_matrix_set_all(m_forces, 0.);
+  gsl_matrix_set_all(m_g, 0.);
 
   /* iterate over force fields */
   for (vector<ForceField*>::iterator it=m_ffields.begin(); it!=m_ffields.end(); ++it){
-      (*it)->energy_force(m_x, &m_energy_pot, m_forces);
+      if ((*it)->uses_directors() && !m_directors)
+        throw logic_error("A force field uses directors: call MDWorld::init_directors first.");
+      (*it)->energy_force_directors(m_x, m_n, &m_energy_pot, m_forces, m_g);
   }
 
   return;
@@ -273,6 +328,8 @@ void MDWorld::update_energy_kinetics(){
    */
 
   m_energy_kin = 0.5*m_mass*linalg_ddot(m_v, m_v);
+  if (m_directors)
+    m_energy_rot = 0.5*m_inertia*linalg_ddot(m_u, m_u);
 
   return;
 }
@@ -305,6 +362,8 @@ MDWorld::dump_thermo(ostream &mystream){
   mystream << setw(10) << setprecision(0) << fixed << noshowpos << m_npart;
   mystream << setw(18) << setprecision(8) << scientific << showpos << m_energy_pot;
   mystream << setw(18) << setprecision(8) << scientific << showpos << m_energy_kin;
+  if (m_directors)
+    mystream << setw(18) << setprecision(8) << scientific << showpos << m_energy_rot;
   return;
 }
 
@@ -567,5 +626,62 @@ MDWorld::dump_polarity_vectors(string fileout){
 
   fout.close();
 
+  return;
+}
+
+void
+MDWorld::dump_directors(string fileout){
+  /*
+   * Dump the directors: index, n, u = dn/dt
+   */
+  ofstream fout(fileout.c_str());
+  fout << left << dec << fixed;
+  for (size_t i=0; i<m_npart; i++){
+    fout << setw(10) << setprecision(0) << noshowpos << i;
+    for (size_t a=0; a<3; ++a)
+      fout << setw(18) << setprecision(8) << showpos << gsl_matrix_get(m_n, i, a);
+    for (size_t a=0; a<3; ++a)
+      fout << setw(18) << setprecision(8) << showpos << gsl_matrix_get(m_u, i, a);
+    fout << endl;
+  }
+  return;
+}
+
+void
+MDWorld::load_directors(string filein){
+  /*
+   * Load the directors in the dump_directors format: index, n, u. The loaded
+   * n is normalized and u projected on its tangent plane.
+   */
+  ifstream fin(filein.c_str());
+  if (!fin)
+    throw runtime_error("Cannot open the director file: " + filein);
+  string line;
+  vector<bool> seen(m_npart, false);
+  while (getline(fin, line)) {
+    stringstream convert(line);
+    size_t i;
+    double n[3], u[3];
+    if (!(convert >> i >> n[0] >> n[1] >> n[2] >> u[0] >> u[1] >> u[2]))
+      throw runtime_error("Problem in director import: " + filein);
+    if (!(i < m_npart))
+      throw runtime_error("Problem in director import: index too large.");
+    double nn = sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
+    if (!(nn > 0.))
+      throw runtime_error("Problem in director import: zero director.");
+    double un = 0.;
+    for (size_t a=0; a<3; ++a){
+      n[a] /= nn;
+      un += u[a]*n[a];
+    }
+    for (size_t a=0; a<3; ++a){
+      gsl_matrix_set(m_n, i, a, n[a]);
+      gsl_matrix_set(m_u, i, a, u[a] - un*n[a]);
+    }
+    seen[i] = true;
+  }
+  for (size_t i=0; i<m_npart; ++i)
+    if (!seen[i])
+      throw runtime_error("Problem in director import: missing particles.");
   return;
 }

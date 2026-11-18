@@ -198,6 +198,142 @@ static NeighborList* all_pairs(gsl_matrix *x, gsl_spmatrix_uint *bonds) {
 }
 
 //----------------------------------------------------------------------------
+// director force fields: F = -dU/dx and g = -dU/dn (n in R^3)
+//----------------------------------------------------------------------------
+static double fd_error_directors(ForceField *ff, gsl_matrix *x, gsl_matrix *n) {
+  /* max of |F - F_fd| and |g - g_fd|, relative to max(max|F|, max|g|, 1) */
+  size_t N = x->size1;
+  gsl_matrix *f = gsl_matrix_calloc(N, 3), *g = gsl_matrix_calloc(N, 3);
+  gsl_matrix *ftp = gsl_matrix_calloc(N, 3), *gtp = gsl_matrix_calloc(N, 3);
+  auto energy = [&](gsl_matrix *ff_out, gsl_matrix *g_out) {
+    double u = 0.;
+    gsl_matrix_set_all(ff_out, 0.);
+    gsl_matrix_set_all(g_out, 0.);
+    ff->energy_force_directors(x, n, &u, ff_out, g_out);
+    return u;
+  };
+  energy(f, g);
+
+  double fmax = 0., emax = 0.;
+  for (gsl_matrix *var : {x, n}) {
+    const gsl_matrix *ref = (var == x) ? f : g;
+    for (size_t i=0; i<N; ++i)
+      for (size_t a=0; a<3; ++a) {
+        double v0 = gsl_matrix_get(var, i, a);
+        gsl_matrix_set(var, i, a, v0 + FD_EPS);
+        double up = energy(ftp, gtp);
+        gsl_matrix_set(var, i, a, v0 - FD_EPS);
+        double um = energy(ftp, gtp);
+        gsl_matrix_set(var, i, a, v0);
+        double fa = gsl_matrix_get(ref, i, a), ffd = -(up - um)/(2.*FD_EPS);
+        fmax = fmax > fabs(fa) ? fmax : fabs(fa);
+        emax = emax > fabs(fa - ffd) ? emax : fabs(fa - ffd);
+      }
+  }
+  gsl_matrix_free(f); gsl_matrix_free(g); gsl_matrix_free(ftp); gsl_matrix_free(gtp);
+  g_fmax = fmax;
+  return emax / (fmax > 1. ? fmax : 1.);
+}
+
+static gsl_matrix* random_directors(gsl_rng *rng, size_t N) {
+  gsl_matrix *n = gsl_matrix_calloc(N, 3);
+  for (size_t i=0; i<N; ++i) {
+    double cz = uniform(rng, -1., 1.), t = uniform(rng, 0., 2.*M_PI), s = sqrt(1. - cz*cz);
+    gsl_matrix_set(n, i, 0, s*cos(t));
+    gsl_matrix_set(n, i, 1, s*sin(t));
+    gsl_matrix_set(n, i, 2, cz);
+  }
+  return n;
+}
+
+static void check_director_dynamics(gsl_rng *rng) {
+  /*
+   * Lang_VVerlet on an interacting DirectorPair48 cluster in a box: the
+   * directors stay unit and tangent to their velocities, and the time
+   * averages give <I|u|^2>/2 = T and <m|v|^2>/2 = 3T/2 per particle.
+   */
+  const size_t N = 64, nequil = 2000, nsteps = 20000;
+  const double T = 0.22, L = 4.0;
+  MDWorld *world = new MDWorld(N, 2.*L, 2.*L, 2.*L, 1.0, T, 1.0, 3);
+  world->m_gamma_rot = 1.0;
+  world->m_inertia = 1.0;
+  world->init_positions_lattice(1.3);
+  world->init_velocities(rng);
+  NeighborList *nl = new NeighborList(N*N, 3.0, N);
+  world->m_neighbors.push_back(nl);
+  world->m_ffields.push_back(new DirectorPair48(1.0, 1.0, 2.6 - pow(2., 1./6), 1.55, nl));
+  world->m_ffields.push_back(new ConfinementBox(-L, L, -L, L, -L, L, 1.0, 1.0));
+  world->init_directors(rng);
+
+  LangStepper_VVerlet stepper(world, rng, 0.01, world->m_gamma);
+  world->update_neighbor_lists(0, true);
+  stepper.call_forces();
+  double erot = 0., ekin = 0., res = 0.;
+  for (size_t it=0; it<nequil+nsteps; ++it) {
+    world->m_iter = it;
+    stepper.step();
+    if (it < nequil) continue;
+    world->update_energy_kinetics();
+    erot += world->m_energy_rot;
+    ekin += world->m_energy_kin;
+  }
+  for (size_t i=0; i<N; ++i) {
+    double nn = 0., un = 0.;
+    for (size_t a=0; a<3; ++a) {
+      nn += pow(gsl_matrix_get(world->m_n, i, a), 2);
+      un += gsl_matrix_get(world->m_n, i, a)*gsl_matrix_get(world->m_u, i, a);
+    }
+    res = max(res, max(fabs(nn - 1.), fabs(un)));
+  }
+  double trot = erot/nsteps/N, ttr = ekin/nsteps/N/1.5;
+  bool pass_res = res < TOL_CONSTRAINT, pass_T = fabs(trot/T - 1.) < 0.03 && fabs(ttr/T - 1.) < 0.03;
+  nfail += !pass_res + !pass_T;
+  printf("%-34s %12s %12.3e  %s\n", "Directors: |n|-1, u.n", "-", res, pass_res ? "PASS" : "FAIL");
+  printf("%-34s %12.4f %12.4f  %s\n", "Directors: T_rot/T, T_trans/T", trot/T, ttr/T, pass_T ? "PASS" : "FAIL");
+  delete world;
+}
+
+static void check_free_directors(gsl_rng *rng) {
+  /*
+   * Non-interacting directors (lattice spacing > rc) at low friction, where an
+   * integrator bias in T_rot is O(dt k_BT/(I gamma_rot)): check <I|u|^2>/2 = T
+   * and <n_z^2> = 1/3 to 1.5%.
+   */
+  const size_t N = 1000, nequil = 5000, nsteps = 50000;
+  const double T = 0.22, L = 20.0;
+  MDWorld *world = new MDWorld(N, 2.*L, 2.*L, 2.*L, 1.0, T, 1.0, 3);
+  world->m_gamma_rot = 0.1;
+  world->init_positions_lattice(3.5);
+  world->init_velocities(rng);
+  for (size_t i=0; i<N; ++i)      // frozen positions: only the directors move
+    for (size_t a=0; a<3; ++a)
+      gsl_matrix_set(world->m_v, i, a, 0.);
+  NeighborList *nl = new NeighborList(N, 3.0, N);
+  world->m_neighbors.push_back(nl);
+  world->m_ffields.push_back(new DirectorPair48(1.0, 1.0, 2.6 - pow(2., 1./6), 1.55, nl));
+  world->init_directors(rng);
+
+  LangStepper_VVerlet stepper(world, rng, 0.01, 0.);
+  stepper.m_fbd_norm = 0.;        // no translational noise
+  world->update_neighbor_lists(0, true);
+  stepper.call_forces();
+  double erot = 0., nz2 = 0.;
+  for (size_t it=0; it<nequil+nsteps; ++it) {
+    stepper.step();
+    if (it < nequil) continue;
+    world->update_energy_kinetics();
+    erot += world->m_energy_rot;
+    for (size_t i=0; i<N; ++i)
+      nz2 += pow(gsl_matrix_get(world->m_n, i, 2), 2);
+  }
+  double trot = erot/nsteps/N, nz = nz2/nsteps/N;
+  bool pass = nl->m_npair == 0 && fabs(trot/T - 1.) < 0.015 && fabs(3.*nz - 1.) < 0.015;
+  nfail += !pass;
+  printf("%-34s %12.4f %12.4f  %s\n", "Free directors: T_rot/T, 3<nz^2>", trot/T, 3.*nz, pass ? "PASS" : "FAIL");
+  delete world;
+}
+
+//----------------------------------------------------------------------------
 // constraint check
 //----------------------------------------------------------------------------
 static void check_constraints(gsl_rng *rng) {
@@ -396,6 +532,21 @@ int main() {
                             [&] { PolarPair48_2site ff(1.0, 1.0, 1.0, 0.6, 0.6, 0.6, 1.0, -1.0, 1.0,
                                                        0.3, 0.3, &nl, ends); });
   }
+
+  // --- directors: 3D cluster, random unit directors
+  {
+    const double w = 2.6 - pow(2., 1./6);   // rc = 2.6
+    gsl_matrix *x = random_chain(rng, N, 3, 0.85, vector<double>(1, 2.6));
+    gsl_matrix *n = random_directors(rng, N);
+    NeighborList *nl = all_pairs(x, nobonds);
+    DirectorPair48 ff(1.0, 1.0, w, 1.55, nl);
+    report("DirectorPair48", fd_error_directors(&ff, x, n));
+    DirectorPair48 ff0(1.0, 1.0, w, 0.0, nl);
+    report("DirectorPair48 (alpha = 0)", fd_error_directors(&ff0, x, n));
+    delete nl; gsl_matrix_free(x); gsl_matrix_free(n);
+  }
+  check_director_dynamics(rng);
+  check_free_directors(rng);
 
   // --- constraints after one Lang_VVerlet step
   check_constraints(rng);

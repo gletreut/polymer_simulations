@@ -22,6 +22,7 @@
 #include <fstream>
 #include <cmath>
 #include <vector>
+#include <string>
 #include <limits>
 #include <stdexcept>
 
@@ -29,6 +30,7 @@
 #include <gsl/gsl_matrix.h>
 #include <gsl/gsl_spmatrix.h>
 #include <gsl/gsl_rng.h>
+#include <gsl/gsl_randist.h>
 
 #include "forcefield.h"
 #include "constraint.h"
@@ -53,6 +55,16 @@ class MDWorld {
     std::vector<NeighborList*> m_neighbors;   // list of neighbor lists
     gsl_spmatrix_uint *m_bonds;               // is there bonds (0 or 1) between particles. If 1 then non-bonded interactions not computed.
 
+    // directors: unit vectors n, independent degrees of freedom, active if a force field uses them
+    bool m_directors = false;
+    double m_inertia = 1.0;                   // moment of inertia I: rotational kinetic energy I |dn/dt|^2 / 2
+    double m_gamma_rot = 1.0;                 // rotational friction rate
+    double m_energy_rot = 0.;                 // rotational kinetic energy
+    std::string m_directors_file;             // initial n and u (dump_directors format); random if empty
+    gsl_matrix *m_n;                          // directors n
+    gsl_matrix *m_u;                          // director velocities u = dn/dt, u.n = 0
+    gsl_matrix *m_g;                          // generalized forces -dU/dn
+
     /* constructor / destructor */
     MDWorld(size_t npart=1, double lx=1., double ly=1., double lz=1.,
             double gamma=1.0, double temp=1.0, double mass=1.0, size_t dim=3);
@@ -67,6 +79,7 @@ class MDWorld {
     void init_positions_lattice(double delta);
     void init_velocities(gsl_rng *rng);
     void set_constraints();
+    void init_directors(gsl_rng *rng);
 
     // update methods
     void update_energy_forces();
@@ -86,6 +99,8 @@ class MDWorld {
     void dump_neighbors(std::string fileout);
     void dump_polarity_vectors(std::ostream &mystream);
     void dump_polarity_vectors(std::string fileout);
+    void dump_directors(std::string fileout);
+    void load_directors(std::string filein);
 
     // loading methods
     void load_dat(std::string filein);

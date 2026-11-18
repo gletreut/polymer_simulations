@@ -6,6 +6,9 @@ MDWorld:
         gamma: 1.0              # friction coefficient
         temp: 1.0               # temperature (k_B T)
         mass: 1.0               # particle mass
+#        gamma_rot: 1.0         # director friction rate (default: gamma), used by DirectorPair48
+#        inertia: 1.0           # director moment of inertia, used by DirectorPair48
+#        directors: file.dat    # initial directors (index, n, u), as in trajectory/director/; random if absent
         box: [7, 7, 7]          # box size [lx, ly, lz], centered on the origin
         init_pos:
                 mode: lattice   # only mode available
@@ -38,6 +41,13 @@ forcefields:
                 offset: 0
                 N: 100
                 lp: 3.0         # persistence length (in bond lengths)
+#        DirectorPair48:        # membrane pair potential with independent directors (3D only)
+#                eps: 1.0
+#                sigma: 1.0
+#                width: 1.4775  # rc = 2^(1/6) sigma + width sigma
+#                alpha: 1.55
+#                rskin: 3.2     # neighbor list radius, > rc
+#                npair_max: 100000
 constraints:
         PointConstraint:        # particle <index> fixed at <point>
                 index: 0

@@ -76,6 +76,48 @@ MDStepper_VVerlet::MDStepper_VVerlet(MDWorld *world, double dt, double gam) :
   m_gam_m = (1. - m_gam*m_dt_half);           // 1.-\gamma x dt / 2
   m_gam_i = 1./(1. + m_gam*m_dt_half);        // 1./(1.+\gamma x dt / 2)
   m_pref_force = m_mass_i*m_dt_half;    // 1/M . dt/2
+
+  m_gamr_m = 1. - m_world->m_gamma_rot*m_dt_half;
+  m_gamr_i = 1./(1. + m_world->m_gamma_rot*m_dt_half);
+  m_pref_dir = m_dt_half/m_world->m_inertia;
+}
+
+void MDStepper_VVerlet::project_director_velocities(){
+  /*
+   * u <- (1 - n n^T) u: the director velocities stay tangent to the unit sphere.
+   */
+  gsl_matrix *n = m_world->m_n, *u = m_world->m_u;
+  for (size_t i=0; i<n->size1; ++i){
+    double un = 0.;
+    for (size_t a=0; a<3; ++a)
+      un += gsl_matrix_get(u, i, a)*gsl_matrix_get(n, i, a);
+    for (size_t a=0; a<3; ++a)
+      gsl_matrix_set(u, i, a, gsl_matrix_get(u, i, a) - un*gsl_matrix_get(n, i, a));
+  }
+}
+
+void MDStepper_VVerlet::move_directors(){
+  /*
+   * Exact geodesic flow on the unit sphere for a time dt. With w = |u|,
+   * e = u/w and theta = w dt:
+   *   n <- n cos(theta) + e sin(theta),  u <- w (e cos(theta) - n sin(theta)).
+   * It keeps |n| = 1, u.n = 0 and |u|.
+   */
+  gsl_matrix *n = m_world->m_n, *u = m_world->m_u;
+  for (size_t i=0; i<n->size1; ++i){
+    double w = 0.;
+    for (size_t a=0; a<3; ++a)
+      w += gsl_matrix_get(u, i, a)*gsl_matrix_get(u, i, a);
+    w = sqrt(w);
+    if (w == 0.)
+      continue;
+    double c = cos(w*m_dt), s = sin(w*m_dt);
+    for (size_t a=0; a<3; ++a){
+      double na = gsl_matrix_get(n, i, a), ea = gsl_matrix_get(u, i, a)/w;
+      gsl_matrix_set(n, i, a, na*c + ea*s);
+      gsl_matrix_set(u, i, a, w*(ea*c - na*s));
+    }
+  }
 }
 
 MDStepper_VVerlet::~MDStepper_VVerlet(){
@@ -94,14 +136,26 @@ void MDStepper_VVerlet::step() {
   linalg_dscal(m_gam_m, m_v);             // V <- (1 - \gamma dt/2) V
   linalg_daxpy(m_pref_force, m_f, m_v);   // V <- V + 1/M dt/2 * F
   call_constraints_v();
+  if (m_world->m_directors) {
+    linalg_dscal(m_gamr_m, m_world->m_u);                 // U <- (1 - \gamma_r dt/2) U
+    linalg_daxpy(m_pref_dir, m_world->m_g, m_world->m_u); // U <- U + 1/I dt/2 * G
+    project_director_velocities();
+  }
   // update positions
   linalg_daxpy(m_dt, m_v, m_x);           // X <- X + dt * V
   call_constraints_x();
+  if (m_world->m_directors)
+    move_directors();
   call_forces();                          // F <- forces(X)
   // update velocities -- second half-step
   linalg_daxpy(m_pref_force, m_f, m_v);   // V <- V + 1/M dt/2 * F
   linalg_dscal(m_gam_i, m_v);             // V <- 1/(1 + \gamma dt/2) V
   call_constraints_v();
+  if (m_world->m_directors) {
+    linalg_daxpy(m_pref_dir, m_world->m_g, m_world->m_u);
+    linalg_dscal(m_gamr_i, m_world->m_u);
+    project_director_velocities();
+  }
 
   return;
 }
@@ -131,6 +185,18 @@ LangStepper_VVerlet::LangStepper_VVerlet(MDWorld *world, gsl_rng *rng, double dt
 
   m_s12 = sqrt(12.);
   m_fbd_norm = m_mass_i*sqrt(2.*world->m_mass*m_gam*world->m_temp) * sqrt(m_dt_half);
+  m_rbd_norm = sqrt(2.*world->m_gamma_rot*world->m_temp/world->m_inertia) * sqrt(m_dt_half);
+}
+
+void LangStepper_VVerlet::add_brownian_director_forces(){
+  /*
+   * Add the random kicks to the director velocities, in R^3; the projection
+   * that follows keeps their 2 components tangent to the sphere.
+   */
+  gsl_matrix *u = m_world->m_u;
+  for (size_t i=0; i<u->size1; ++i)
+    for (size_t a=0; a<3; ++a)
+      gsl_matrix_set(u, i, a, gsl_matrix_get(u, i, a) + m_rbd_norm*m_s12*(gsl_rng_uniform(m_rng) - 0.5));
 }
 
 LangStepper_VVerlet::~LangStepper_VVerlet(){
@@ -181,15 +247,29 @@ void LangStepper_VVerlet::step() {
   linalg_daxpy(m_pref_force, m_f, m_v);   // V <- V + 1/M dt/2 * F
   add_brownian_forces();
   call_constraints_v();
+  if (m_world->m_directors) {
+    linalg_dscal(m_gamr_m, m_world->m_u);                 // U <- (1 - \gamma_r dt/2) U
+    linalg_daxpy(m_pref_dir, m_world->m_g, m_world->m_u); // U <- U + 1/I dt/2 * G
+    add_brownian_director_forces();
+    project_director_velocities();
+  }
   // update positions
   linalg_daxpy(m_dt, m_v, m_x);           // X <- X + dt * V
   call_constraints_x();
+  if (m_world->m_directors)
+    move_directors();
   call_forces();                          // F <- forces(X)
   // update velocities -- second half-step
   linalg_daxpy(m_pref_force, m_f, m_v);   // V <- V + 1/M dt/2 * F
   add_brownian_forces();
   linalg_dscal(m_gam_i, m_v);             // V <- 1/(1 + \gamma dt/2) V
   call_constraints_v();
+  if (m_world->m_directors) {
+    linalg_daxpy(m_pref_dir, m_world->m_g, m_world->m_u);
+    add_brownian_director_forces();
+    linalg_dscal(m_gamr_i, m_world->m_u);
+    project_director_velocities();
+  }
 
   return;
 }
