@@ -33,7 +33,7 @@ pixi run python ../make_gas.py 1000 24 > gas.xyz
 ```
 The code has no periodic boundaries, so `ConfinementBox` walls close the box. `thermo.dat` gains a fifth column, the rotational kinetic energy, and `trajectory/director/` holds $n$ and $u$ for each frame.
 
-Render the frames headless with PyMOL (each bead is a rod along $n$: red on the $+n$ side, blue on the $-n$ side), then a movie:
+Render the frames headless with PyMOL (each bead is a rod along $n$, colored by patch, darker on the $-n$ side; pass `--box` if the box is not 24), then a movie:
 ```
 cd ../../..   # repository root
 pixi run -e viz pymol -cq examples/membrane/render.py -- examples/membrane/run examples/membrane/run/png
