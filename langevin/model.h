@@ -55,7 +55,9 @@ class MDWorld {
     std::vector<NeighborList*> m_neighbors;   // list of neighbor lists
     gsl_spmatrix_uint *m_bonds;               // is there bonds (0 or 1) between particles. If 1 then non-bonded interactions not computed.
 
-    // directors: unit vectors n, independent degrees of freedom, active if a force field uses them
+    // directors: unit vectors n, independent degrees of freedom, active if a force field uses them.
+    // Rigid-body equivalents (linear rotor, no spin about n): angular velocity w = n x u,
+    // angular momentum L = I n x u, torque T = n x g; only the tangent part (1 - n n^T) g acts.
     bool m_directors = false;
     double m_inertia = 1.0;                   // moment of inertia I: rotational kinetic energy I |dn/dt|^2 / 2
     double m_gamma_rot = 1.0;                 // rotational friction rate
