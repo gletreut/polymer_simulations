@@ -14,3 +14,4 @@ __pycache__/
 !tests/golden/positions_final.dat
 examples/*/run/
 .fuse_hidden*
+examples/*/archive/

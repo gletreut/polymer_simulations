@@ -1,18 +1,19 @@
-# Self-assembly of a one-particle-thick, solvent-free fluid membrane:
-# H. Li and G. Lykotrafitis, Biophys. J. 102, 75 (2012), with R_cut = 2.6 sigma, alpha = 1.55, k_BT = 0.22 eps.
-#   python make_gas.py 1000 24 > gas.xyz
-#   ../../bin/simu_langevin gas.xyz < config.yaml
+# Closure of a flat disk into a vesicle, for a one-particle-thick, solvent-free fluid membrane:
+# H. Li and G. Lykotrafitis, Biophys. J. 102, 75 (2012), with R_cut = 2.6 sigma, alpha = 1.55,
+# and k_BT = 0.18 eps (temp 1, eps 1/0.18). From run/ (see README.md):
+#   python ../make_disk.py 1000
+#   ../../../bin/simu_langevin disk.xyz < ../config.yaml
 MDWorld:
         dim: 3
         npart: 1000
         gamma: 1.0              # translational friction rate
         gamma_rot: 1.0          # rotational friction rate (default: gamma)
         inertia: 1.0            # director moment of inertia, m sigma^2
-#        directors: directors_final.dat  # restart: n and u from a director dump (random if absent)
-        temp: 0.22
+        directors: directors.dat        # n and u (random if absent); directors_final.dat to restart
+        temp: 1.0
         mass: 1.0
-        box: [24, 24, 24]
-        init_pos:               # overridden by gas.xyz
+        box: [48, 48, 48]
+        init_pos:               # overridden by disk.xyz
                 mode: lattice
                 dist: 2.0
 forcefields:
@@ -20,7 +21,7 @@ forcefields:
                 sigma: 1.0
                 epsilon: 1.0
         DirectorPair48:
-                eps: 1.0
+                eps: 5.556          # 1/0.18
                 sigma: 1.0
                 width: 1.4775   # rc = 2^(1/6) + 1.4775 = 2.6
                 alpha: 1.55
@@ -31,11 +32,11 @@ stepper:
         dt: 0.01
         method: Lang_VVerlet
 integration:
-        itermax: 3.0e5
+        itermax: 1.0e6
         thermo:
                 idump: 1.0e3
         positions:
-                idump: 5.0e3
+                idump: 1.0e4
                 xyz: true
                 dat: false
         neighbor: false

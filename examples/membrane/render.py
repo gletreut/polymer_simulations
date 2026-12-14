@@ -69,7 +69,7 @@ def main():
     p.add_argument("out_dir")
     p.add_argument("--every", type=int, default=1, help="render every K-th frame")
     p.add_argument("--width", type=int, default=900)
-    p.add_argument("--box", type=float, default=24.0, help="box edge, for a fixed camera")
+    p.add_argument("--box", type=float, default=48.0, help="box edge, for a fixed camera")
     p.add_argument("--rcut", type=float, default=1.6, help="patch contact distance")
     p.add_argument("--min-size", type=int, default=10, help="smallest colored patch")
     args = p.parse_args()
